@@ -43,6 +43,15 @@ class ExtractConfig(BaseModel, frozen=True):
 
     tool: str = "mineru"
     tool_spec: str = "mineru[pipeline]"
+    tool_version: str = "3.4.4"
+    """The mineru release that runs. Not part of the fingerprint, on purpose.
+
+    Unpinned, uvx resolves the newest release, and 4.x replaced the `-p` command
+    line with subcommands — every extraction failed. 3.4.4 is the last release
+    that takes `-p`, so every extraction in the corpus came from it: the pin
+    names what the fingerprint already meant, and existing stage keys stay
+    valid. Bumping it changes the output, so re-extract deliberately when you do.
+    """
     extra_packages: tuple[str, ...] = ("six",)
     backend: str = "pipeline"
     method: str = "auto"
@@ -57,7 +66,9 @@ class ExtractConfig(BaseModel, frozen=True):
     @property
     def fingerprint(self) -> str:
         """Stable hash of the settings, for the stage key."""
-        payload = json.dumps(self.model_dump(), sort_keys=True).encode()
+        payload = json.dumps(
+            self.model_dump(exclude={"tool_version"}), sort_keys=True
+        ).encode()
         return hashlib.sha256(payload).hexdigest()[:16]
 
 
@@ -129,7 +140,7 @@ def mineru_argv(pdf: Path, out_dir: Path, config: ExtractConfig) -> list[str]:
     mineru runs in its own uvx environment: the base distribution ships without
     torch, and its vendored pytorchocr imports `six` without declaring it.
     """
-    argv = ["uvx", "--from", config.tool_spec]
+    argv = ["uvx", "--from", f"{config.tool_spec}=={config.tool_version}"]
     for package in config.extra_packages:
         argv += ["--with", package]
     return argv + [

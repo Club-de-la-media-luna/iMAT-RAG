@@ -120,8 +120,27 @@ def test_the_command_carries_the_undeclared_dependency() -> None:
     argv = mineru_argv(Path("/in.pdf"), Path("/out"), ExtractConfig())
 
     assert "--with" in argv and "six" in argv
-    assert argv[argv.index("--from") + 1] == "mineru[pipeline]"
     assert argv[argv.index("-b") + 1] == "pipeline"
+
+
+def test_the_command_pins_the_mineru_that_takes_dash_p() -> None:
+    """An unpinned uvx resolves the newest mineru, and 4.x dropped `-p`.
+
+    On 2026-11-16 a fresh resolve pulled 4.2.2 and every extraction failed
+    with exit status 2.
+    """
+    argv = mineru_argv(Path("/in.pdf"), Path("/out"), ExtractConfig())
+
+    assert argv[argv.index("--from") + 1] == "mineru[pipeline]==3.4.4"
+
+
+def test_pinning_the_version_keeps_every_existing_stage_key() -> None:
+    """Every extraction in the corpus was made by 3.4.4 under this fingerprint.
+
+    Changing it would mark all of them stale and re-run twelve hours of mineru
+    to get back the same output.
+    """
+    assert ExtractConfig().fingerprint == "39e1734a7c7f2f03"
 
 
 def test_output_is_found_wherever_mineru_nested_it(tmp_path: Path) -> None:
