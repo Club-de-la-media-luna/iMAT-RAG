@@ -145,6 +145,20 @@ def vectors_of(table: Any, book_slug: str) -> dict[str, list[float]]:
     return {str(row["chunk_id"]): list(row[VECTOR_FIELD]) for row in rows}
 
 
+def existing_children(table: Any) -> dict[str, str]:
+    """What the children table already holds, by id: id → embedded text.
+
+    The basis of resumption: a chunk whose id and text both survive into the
+    new run was embedded already and must not be paid for again. Text is
+    compared as well as id because chunk_id does not cover the breadcrumb.
+    """
+    count = table.count_rows()
+    if not count:
+        return {}
+    rows = table.search().select(["chunk_id", TEXT_FIELD]).limit(count).to_list()
+    return {str(row["chunk_id"]): str(row[TEXT_FIELD]) for row in rows}
+
+
 def remove_book(table: Any, book_slug: str) -> None:
     """Drop one source's rows, so that appending it again does not double it."""
     table.delete(f"book_slug = {literal(book_slug)}")
