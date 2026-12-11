@@ -254,8 +254,15 @@ def coverage() -> None:
 
 
 @app.command()
-def index() -> None:
-    """Embed every child chunk and build the searchable index."""
+def index(
+    fresh: bool = typer.Option(
+        False, "--fresh", help="Drop the index and embed everything again"
+    ),
+) -> None:
+    """Embed every child chunk and build the searchable index.
+
+    Resumes an interrupted build: chunks already in the index are skipped.
+    """
     resolved = _resolve()
 
     def report(done: int, total: int) -> None:
@@ -263,7 +270,7 @@ def index() -> None:
         typer.echo("\r", nl=False)
 
     typer.echo("loading BGE-M3 (first run downloads ~2.2 GB)...")
-    children, parents = build_index(resolved, progress=report)
+    children, parents = build_index(resolved, progress=report, fresh=fresh)
     typer.echo(f"\nindexed {children} children and {parents} parent sections")
     typer.echo(f"index at {resolved.index}")
 
