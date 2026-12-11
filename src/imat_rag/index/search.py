@@ -109,8 +109,14 @@ def build(
     config: EmbedConfig | None = None,
     encoder: Encoder | None = None,
     progress: Callable[[int, int], None] | None = None,
+    fresh: bool = False,
 ) -> tuple[int, int]:
-    """Embed every child and write both tables. Returns (children, parents).
+    """Embed every child not yet indexed and write both tables.
+
+    Returns (children in the index, parents). Resumes by default: an
+    interrupted build is continued, not restarted, because embedding is the
+    expensive part and every committed batch is durable. `fresh` restores
+    the old behavior of dropping the children table first.
 
     Parents are stored without vectors: they are never matched, only fetched
     once a child has won, so embedding them would be wasted work and disk.
@@ -128,20 +134,40 @@ def build(
     db = lance.connect(paths.index)
     lance.write_table(db, lance.PARENTS, [lance.parent_row(c) for c in parents], True)
 
-    encoder = encoder or load_encoder(config)
-    first = True
-    written = 0
-    for batch in batched(children, 256):
-        vectors = encode_texts(encoder, [c.embedding_text for c in batch], config)
-        rows = [lance.child_row(c, v) for c, v in zip(batch, vectors, strict=True)]
-        lance.write_table(db, lance.CHILDREN, rows, overwrite=first)
-        first = False
-        written += len(rows)
-        if progress is not None:
-            progress(written, len(children))
+    have_children = lance.CHILDREN in db.table_names()
+    existing: dict[str, str] = {}
+    if have_children and not fresh:
+        existing = lance.existing_children(db.open_table(lance.CHILDREN))
 
+    todo = [
+        c for c in children
+        if fresh or existing.get(c.chunk_id) != c.embedding_text
+    ]
+    stale = [cid for cid in existing if cid not in {c.chunk_id for c in children}]
+
+    # Stale rows first: a chunk whose text changed carries a new id, so the
+    # old row must go before the new one lands, or both would be searched.
+    if stale and not fresh:
+        table = db.open_table(lance.CHILDREN)
+        for batch in batched(stale, 200):
+            quoted = ", ".join(lance.literal(cid) for cid in batch)
+            table.delete(f"chunk_id IN ({quoted})")
+
+    if todo:
+        encoder = encoder or load_encoder(config)
+        done = len(children) - len(todo)
+        for batch in batched(todo, 256):
+            vectors = encode_texts(encoder, [c.embedding_text for c in batch], config)
+            rows = [lance.child_row(c, v) for c, v in zip(batch, vectors, strict=True)]
+            lance.write_table(db, lance.CHILDREN, rows, overwrite=fresh and done == 0)
+            done += len(rows)
+            if progress is not None:
+                progress(done, len(children))
+
+    # Always rebuilt: hybrid search needs it, and a killed run may have died
+    # between the last committed batch and this very step.
     lance.build_fts(db.open_table(lance.CHILDREN))
-    return written, len(parents)
+    return len(children), len(parents)
 
 
 def embed_children(
